@@ -5,13 +5,13 @@ build-backend = "poetry.core.masonry.api"
 [tool.poetry]
 name = "asset-handoffer"
 version = "0.12.2"
-description = "资产交付器"
+description = "Deterministic Git asset handoff CLI for game-art pipelines"
 readme = "README.md"
 license = "MIT"
-authors = ["Refactor <refactor.op@gmail.com>"]
+authors = ["Refactor <noreply@github.com>"]
 keywords = ["unity", "asset", "pipeline", "git", "automation"]
-homepage = "https://github.com/HeBtcd/asset-handoffer"
-repository = "https://github.com/HeBtcd/asset-handoffer"
+homepage = "https://github.com/refactor-op/asset-handoffer"
+repository = "https://github.com/refactor-op/asset-handoffer"
 packages = [{ include = "asset_handoffer", from = "src" }]
 include = [
   { path = "src/asset_handoffer/templates/*.yaml", format = "wheel" },

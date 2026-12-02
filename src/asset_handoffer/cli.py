@@ -10,11 +10,28 @@ from .core import (
     compute_target_path,
     process_file,
     process_batch,
+    move_to_failed,
 )
 from .git import GitRepo, GitError
 from .i18n import Messages
+from . import __version__
 
 app = typer.Typer(help="资产交付器", no_args_is_help=True)
+
+
+def version_callback(value: bool):
+    if value:
+        typer.echo(__version__)
+        raise typer.Exit()
+
+
+@app.callback()
+def cli_callback(
+    version: bool = typer.Option(
+        False, "--version", callback=version_callback, is_eager=True
+    ),
+):
+    return None
 
 
 def load_config(config_file: Path) -> Config:
@@ -23,6 +40,12 @@ def load_config(config_file: Path) -> Config:
     except ConfigError as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(1)
+
+
+def inbox_files(config: Config) -> list[Path]:
+    return sorted(
+        f for f in config.inbox.iterdir() if f.is_file() and f.name != "handoff.bat"
+    )
 
 
 @app.command()
@@ -35,7 +58,6 @@ def init(
     user_email: str = typer.Option("", prompt="提交邮箱 (可选，直接回车跳过)"),
     output: Path = typer.Option(None, "-o", "--output"),
 ):
-    """生成配置文件"""
     m = Messages()
     try:
         config_file = Config.create(
@@ -60,7 +82,6 @@ def setup(
     config_file: Path,
     yes: bool = typer.Option(False, "-y", "--yes", help="跳过确认"),
 ):
-    """初始化工作区"""
     config = load_config(config_file)
     m = config.messages
     repo = GitRepo(config.repo, m, config.git_token)
@@ -105,7 +126,6 @@ def process(
     files: list[Path] = typer.Option(None, "-f", "--file"),
     yes: bool = typer.Option(False, "-y", "--yes", help="跳过确认"),
 ):
-    """处理并提交文件"""
     config = load_config(config_file)
     m = config.messages
     repo = GitRepo(config.repo, m, config.git_token)
@@ -114,7 +134,7 @@ def process(
         typer.echo(m.t("process.repo_not_exists"), err=True)
         raise typer.Exit(1)
 
-    file_list = files or [f for f in config.inbox.iterdir() if f.is_file()]
+    file_list = files or inbox_files(config)
     if not file_list:
         typer.echo(m.t("status.empty"))
         return
@@ -158,7 +178,13 @@ def process(
         typer.echo(f"  {f.name} -> {m.t('process.status_invalid')}")
 
     if not valid:
+        for f in invalid:
+            move_to_failed(f, config)
         typer.echo(m.t("process.no_valid_files"))
+        if invalid:
+            typer.echo(m.t("process.summary_failed", failed=len(invalid)))
+            typer.echo(m.t("process.failed_files_hint", path=config.failed))
+            raise typer.Exit(1)
         return
 
     if not yes:
@@ -186,7 +212,9 @@ def process(
         else:
             failed_count += 1
 
-    # 统一 push 所有 commits
+    for f in invalid:
+        move_to_failed(f, config)
+
     if success_count > 0:
         typer.echo()
         typer.echo(m.t("process.pushing"))
@@ -207,11 +235,10 @@ def process(
 
 @app.command()
 def status(config_file: Path):
-    """查看收件箱状态"""
     config = load_config(config_file)
     m = config.messages
 
-    files = [f for f in config.inbox.iterdir() if f.is_file()]
+    files = inbox_files(config)
     typer.echo(m.t("setup.inbox_dir", path=config.inbox))
     typer.echo()
 
@@ -249,12 +276,22 @@ def delete(
     config_file: Path,
     yes: bool = typer.Option(False, "-y", "--yes"),
 ):
-    """删除仓库中的文件"""
     config = load_config(config_file)
     m = config.messages
     repo = GitRepo(config.repo, m, config.git_token)
 
-    matches = list(config.repo.rglob(pattern))
+    repo_root = config.repo.resolve()
+    search_root = (repo_root / config.asset_root).resolve()
+    try:
+        search_root.relative_to(repo_root)
+    except ValueError:
+        typer.echo("asset_root must stay inside the repository", err=True)
+        raise typer.Exit(1)
+    matches = [
+        p
+        for p in search_root.rglob(pattern)
+        if p.is_file() and ".git" not in p.relative_to(repo_root).parts
+    ]
     if not matches:
         typer.echo(m.t("delete.not_found", pattern=pattern))
         return

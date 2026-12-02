@@ -1,7 +1,7 @@
+import os
 import re
 import shutil
 from pathlib import Path
-from datetime import datetime
 from dataclasses import dataclass
 from typing import Callable, NamedTuple
 import yaml
@@ -159,22 +159,16 @@ class Config:
         self._generate_process_script()
 
     def _generate_process_script(self):
-        """在 inbox 中生成 handoff 脚本"""
         script_path = self.inbox / "handoff.bat"
-        config_rel_path = self.config_file.relative_to(self.inbox.parent)
-
-        # 检测 Python 路径：优先使用嵌入式 Python，否则使用系统 Python
+        config_rel_path = os.path.relpath(self.config_file, self.inbox.parent)
         script_content = f"""@echo off
 chcp 65001 > nul
 cd /d "%~dp0.."
-
-:: 检测嵌入式 Python
 if exist ".python\\python.exe" (
     set "PYTHON_EXE=.python\\python.exe"
 ) else (
     set "PYTHON_EXE=python"
 )
-
 "%PYTHON_EXE%" -m asset_handoffer process "{config_rel_path}"
 pause
 """
@@ -195,38 +189,24 @@ pause
         if not template_path.exists():
             raise ConfigError(f"Template not found: {template_path}")
 
-        content = template_path.read_text(encoding="utf-8")
-        content = content.replace(
-            'asset_root: "Assets/GameRes/"', f'asset_root: "{asset_root}"'
-        )
-        content = content.replace(
-            'repository: "https://your-git-host.com/your-org/your-project.git"',
-            f'repository: "{git_url}"',
-        )
-        content = content.replace('branch: "main"', f'branch: "{branch}"')
-
+        data = yaml.safe_load(template_path.read_text(encoding="utf-8"))
+        data["asset_root"] = asset_root
+        data["git"]["repository"] = git_url
+        data["git"]["branch"] = branch
         if token:
-            content = content.replace(
-                '# token: ""  # 可选：Git 访问令牌（或设置环境变量 GIT_TOKEN）',
-                f'token: "{token}"',
-            )
-
-        if user_name or user_email:
-            user_config = "user:"
-            if user_name:
-                user_config += f'\n    name: "{user_name}"'
-            if user_email:
-                user_config += f'\n    email: "{user_email}"'
-            content = content.replace(
-                '# user:\n  #   name: "Asset Handoffer"\n  #   email: "asset-handoffer@local"',
-                user_config,
-            )
+            data["git"]["token"] = token
+        if user_name:
+            data["git"]["user"]["name"] = user_name
+        if user_email:
+            data["git"]["user"]["email"] = user_email
 
         if output_file is None:
             project_name = git_url.rstrip("/").split("/")[-1].replace(".git", "")
             output_file = Path(f"{project_name}.yaml")
 
-        output_file.write_text(content, encoding="utf-8")
+        output_file.write_text(
+            yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8"
+        )
         return output_file
 
 
@@ -262,7 +242,20 @@ def compute_target_path(
     except KeyError as e:
         raise ProcessError(f"Template uses undefined field: {e}")
 
-    return repo_base / asset_root / rel_path
+    asset_root_path = Path(asset_root)
+    target_rel_path = Path(rel_path)
+    if asset_root_path.is_absolute() or ".." in asset_root_path.parts:
+        raise ProcessError("asset_root must stay inside the repository")
+    if target_rel_path.is_absolute() or ".." in target_rel_path.parts:
+        raise ProcessError("path_template must stay inside the repository")
+
+    repo_root = repo_base.resolve()
+    target = (repo_root / asset_root_path / target_rel_path).resolve()
+    try:
+        target.relative_to(repo_root)
+    except ValueError:
+        raise ProcessError("target path escapes the repository")
+    return target
 
 
 def process_file(
@@ -283,7 +276,7 @@ def process_file(
             error=m.t("parse.filename_not_match", filename=file_path.name),
             example=", ".join(config.naming_examples),
         )
-        _move_to_failed(file_path, config)
+        move_to_failed(file_path, config)
         return ProcessResult(False, msg)
 
     try:
@@ -291,7 +284,7 @@ def process_file(
             parsed, config.path_template, config.asset_root, config.repo
         )
     except ProcessError as e:
-        _move_to_failed(file_path, config)
+        move_to_failed(file_path, config)
         return ProcessResult(False, str(e))
 
     target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -308,7 +301,7 @@ def process_file(
                 False, m.t("process.git_failed_moved_back", error=str(e))
             )
         else:
-            _move_to_failed(target_path, config)
+            move_to_failed(target_path, config)
             return ProcessResult(False, m.t("process.git_failed", error=str(e)))
 
     output(m.t("process.success", filename=file_path.name))
@@ -316,14 +309,17 @@ def process_file(
     return ProcessResult(True, str(target_path), target_path)
 
 
-def _move_to_failed(file_path: Path, config: Config):
+def move_to_failed(file_path: Path, config: Config):
     config.failed.mkdir(parents=True, exist_ok=True)
     failed_path = config.failed / file_path.name
     if failed_path.exists():
         stem = file_path.stem
         suffix = file_path.suffix
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        failed_path = config.failed / f"{stem}_{timestamp}{suffix}"
+        counter = 1
+        failed_path = config.failed / f"{stem}_{counter}{suffix}"
+        while failed_path.exists():
+            counter += 1
+            failed_path = config.failed / f"{stem}_{counter}{suffix}"
     if file_path.exists():
         shutil.move(str(file_path), str(failed_path))
 

@@ -8,6 +8,7 @@
     compute_target_path,
     process_file,
     process_batch,
+    move_to_failed,
 )
 from .git import GitRepo, GitError
 from .i18n import Messages
@@ -24,6 +25,7 @@ __all__ = [
     "compute_target_path",
     "process_file",
     "process_batch",
+    "move_to_failed",
     "GitRepo",
     "GitError",
     "Messages",

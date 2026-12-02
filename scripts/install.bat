@@ -2,10 +2,6 @@
 chcp 65001 > nul
 setlocal EnableDelayedExpansion
 
-:: ============================================================
-:: Asset Handoffer 安装脚本
-:: ============================================================
-
 echo.
 echo ══════════════════════════════════════════════════════════════
 echo   Asset Handoffer 安装程序
@@ -25,7 +21,6 @@ set "PYTHON_ZIP=python-%PYTHON_VERSION%-embed-amd64.zip"
 set "PYTHON_URL=https://www.python.org/ftp/python/%PYTHON_VERSION%/%PYTHON_ZIP%"
 set "GET_PIP_URL=https://bootstrap.pypa.io/get-pip.py"
 
-:: 检查是否已安装
 if exist "%PYTHON_EXE%" (
     echo [√] Python 已安装，跳过下载
     goto :check_pip
@@ -45,7 +40,6 @@ echo [2/4] 解压 Python...
 powershell -Command "& {Expand-Archive -Path '%DOWNLOAD_PATH%' -DestinationPath '%INSTALL_DIR%' -Force}"
 del "%DOWNLOAD_PATH%" 2>nul
 
-:: 配置 pth 文件启用 pip
 set "PTH_FILE=%INSTALL_DIR%\python312._pth"
 if exist "%PTH_FILE%" (
     powershell -Command "& {(Get-Content '%PTH_FILE%') -replace '#import site', 'import site' | Set-Content '%PTH_FILE%'}"
